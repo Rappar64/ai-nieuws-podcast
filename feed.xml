@@ -9,6 +9,14 @@
     <itunes:image href="https://rappar64.github.io/ai-nieuws-podcast/cover.png"/>
     <itunes:category text="Technology"/>
     <item>
+      <title>AI kraakt versleuteling, Nvidia onder vuur, Anthropic trapt op de rem</title>
+      <description>AI-modellen vinden zwakke plekken in internetversleuteling en Jensen Huang moet zich verantwoorden in Washington terwijl Nvidia zijn kwartaalverslag mist. Verder: Anthropic stelt training uit, Cognition op 78 miljard en nieuwe Europese AI-regels.</description>
+      <guid isPermaLink="false">2026-12-07</guid>
+      <pubDate>Mon, 07 Dec 2026 09:17:07 +0100</pubDate>
+      <enclosure url="https://rappar64.github.io/ai-nieuws-podcast/episodes/2026-12-07.mp3" length="9075190" type="audio/mpeg"/>
+      <itunes:duration>567</itunes:duration>
+    </item>
+    <item>
       <title>Huang terug bij Nvidia, Anthropic herstelt, OpenAI daagt Apple</title>
       <description>Jensen Huang keert terug als topman van Nvidia, het aandeel Anthropic herstelt na een wankele week en OpenAI dient een tegenvordering in tegen Apple. Verder: AI-agenten in de winkel, waarschuwing van de Bank of England en Tidal weert AI-muziek.</description>
       <guid isPermaLink="false">2026-11-30</guid>
@@ -239,14 +247,6 @@
       <pubDate>Sat, 24 Oct 2026 08:06:01 +0200</pubDate>
       <enclosure url="https://rappar64.github.io/ai-nieuws-podcast/episodes/2026-10-24.mp3" length="5382103" type="audio/mpeg"/>
       <itunes:duration>336</itunes:duration>
-    </item>
-    <item>
-      <title>AI-aandelen onderuit, OpenAI naar Google Cloud en AI vindt PHP-lekken</title>
-      <description>Techfondsen kregen een flinke klap door zorgen over de kosten van de AI-bouwwoede, terwijl OpenAI zijn modellen via Google Cloud gaat aanbieden. Verder: door AI gevonden lekken in PHP, Nvidia breidt zijn toeleveringsketen uit en Mistral werkt met Nvidia aan AI voor ingenieurs.</description>
-      <guid isPermaLink="false">2026-10-23</guid>
-      <pubDate>Fri, 23 Oct 2026 08:12:40 +0200</pubDate>
-      <enclosure url="https://rappar64.github.io/ai-nieuws-podcast/episodes/2026-10-23.mp3" length="5491190" type="audio/mpeg"/>
-      <itunes:duration>343</itunes:duration>
     </item>
   </channel>
 </rss>
