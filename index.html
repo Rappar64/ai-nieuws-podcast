@@ -147,6 +147,7 @@ header p { margin: 0; font-size: 15px; color: rgba(255,255,255,.65); line-height
 .ep .meta span { display: flex; align-items: center; gap: 8px; font-size: 12px; color: rgba(255,255,255,.55); }
 .ep .meta .bar { width: 50px; height: 3px; }
 .ep .meta svg { width: 11px; height: 11px; }
+.ep .meta .off { color: var(--amber); gap: 3px; }
 .ep .go { flex: none; width: 28px; height: 28px; display: grid; place-items: center; }
 .ep .go .circle { width: 28px; height: 28px; border-radius: 50%; background: var(--accent); display: grid; place-items: center; }
 .ep .go .circle svg { width: 12px; height: 12px; transform: translateX(1px); }
@@ -231,6 +232,9 @@ body.player-open #player { transform: none; visibility: visible; transition: tra
 .controls { display: flex; align-items: center; justify-content: space-between; padding: 22px 24px 0; }
 .rate { width: 52px; height: 32px; border-radius: 99px; background: rgba(255,255,255,.1); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .skipbtn svg { width: 34px; height: 34px; }
+.dl { width: 52px; height: 32px; border-radius: 99px; background: rgba(255,255,255,.1); display: grid; place-items: center; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.dl svg { width: 18px; height: 18px; }
+.dl.on { color: var(--amber); }
 .mainplay { width: 80px; height: 80px; border-radius: 50%; background: var(--accent); display: grid; place-items: center;
   box-shadow: 0 0 18px rgba(255,120,33,.4), inset 0 0 0 1px rgba(255,255,255,.35); }
 .mainplay svg { width: 32px; height: 32px; }
@@ -323,7 +327,7 @@ body.player-open #player { transform: none; visibility: visible; transition: tra
       <button class="skipbtn press" data-act="back" aria-label="15 seconden terug"></button>
       <button class="mainplay press" data-act="toggle" aria-label="Afspelen of pauzeren" id="mainToggle"></button>
       <button class="skipbtn press" data-act="fwd" aria-label="15 seconden vooruit"></button>
-      <span style="width:52px"></span>
+      <button class="dl press" data-act="download" id="dlBtn" aria-label="Download voor offline"></button>
     </div>
     <div class="p-error" id="pError"></div>
     <div class="spacer" style="flex-grow:1.5"></div>
@@ -346,6 +350,7 @@ const ICON = {
   down: '<svg viewBox="0 0 24 24"><path d="M5 9l7 7 7-7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   quote: '<svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',
   clock: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 7v5l3.2 2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>',
+  dl: '<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   wave: '<svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M14 24v0M19 19v10M24 14v20M29 19v10M34 24v0" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>',
   share: '<svg viewBox="0 0 24 24"><path d="M12 3v12M7.5 7.5L12 3l4.5 4.5M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -405,12 +410,29 @@ function waveform(id, count) {
   return out;
 }
 
+// Echte golfvorm uit de vooraf berekende envelope (zie tools/postprocess.py).
+function decodeEnv(ep) {
+  if (!ep.envelope) return null;
+  try { return Uint8Array.from(atob(ep.envelope), (c) => c.charCodeAt(0)); } catch { return null; }
+}
+function waveFromEnv(env, count) {
+  const out = [], step = env.length / count;
+  for (let i = 0; i < count; i++) {
+    const a = Math.floor(i * step), b = Math.max(a + 1, Math.floor((i + 1) * step));
+    let sum = 0;
+    for (let j = a; j < b; j++) sum += env[j];
+    out.push(sum / (b - a) / 255);
+  }
+  const max = Math.max(...out), min = Math.min(...out), span = max - min || 1;
+  return out.map((v) => 0.2 + 0.8 * ((v - min) / span));
+}
+
 // ---------- Toestand ----------
 const S = {
   episodes: [], loaded: false, error: null,
   current: null, playing: false, loading: false, playError: null,
   rate: 1, level: 0, history: new Array(40).fill(0),
-  env: null, playerOpen: false, wave: [],
+  env: null, envRate: 20, offline: new Set(), dl: {}, playerOpen: false, wave: [],
   status: { paused: false, until: null, updatedAt: null }, saving: false, setMsg: '', setOk: false,
 };
 const RATES = [1, 1.25, 1.5, 0.75];
@@ -471,7 +493,7 @@ function heroHTML(ep) {
     <ol class="headlines">${(ep.headlines || []).slice(0, 4).map((h, i) => `<li><span>${String(i + 1).padStart(2, '0')}</span>${esc(h)}</li>`).join('')}</ol>
     <div class="hero-play">
       <button class="bigplay press" id="heroPlay" data-play="${esc(ep.id)}" aria-label="${playing ? 'Pauzeer' : 'Speel af'}">${playing ? ICON.pause : ICON.play}</button>
-      <div class="hp-text"><strong>${label}</strong>${cur ? '<div class="bar"><i id="heroProg"></i></div>' : `<small>${fmtTime.format(d)} · ${kindLabel(ep)}</small>`}</div>
+      <div class="hp-text"><strong>${label}</strong>${cur ? '<div class="bar"><i id="heroProg"></i></div>' : `<small>${fmtTime.format(d)} · ${kindLabel(ep)}${S.offline.has(ep.audioURL) ? ' · Offline' : ''}</small>`}</div>
       ${playing ? EQ : ''}
     </div>
   </article>`;
@@ -484,7 +506,7 @@ function rowHTML(ep) {
   const playing = S.current?.id === ep.id && S.playing;
   return `<button class="ep" data-play="${esc(ep.id)}">
     <span class="date"><b>${d.getDate()}</b><small>${esc(fmtMon.format(d).replace('.', '').toUpperCase())}</small></span>
-    <span class="meta"><strong>${esc(ep.title)}</strong><span>${ep.kind === 'weekly' ? 'Week · ' : ''}${minutes(ep.duration)}${status}</span></span>
+    <span class="meta"><strong>${esc(ep.title)}</strong><span>${ep.kind === 'weekly' ? 'Week · ' : ''}${minutes(ep.duration)}${S.offline.has(ep.audioURL) ? `<span class="off">${ICON.dl}Offline</span>` : ''}${status}</span></span>
     <span class="go">${playing ? EQ : `<span class="circle">${ICON.play}</span>`}</span>
   </button>`;
 }
@@ -498,6 +520,7 @@ function renderPlayState() {
   $('#miniToggle').innerHTML = S.playing ? ICON.pause : ICON.play;
   $('#rateBtn').textContent = (Number.isInteger(S.rate) ? S.rate : String(S.rate).replace('.', ',')) + '×';
   $('#pError').textContent = S.playError || '';
+  renderDl();
   if (ep) {
     $('#miniTitle').textContent = ep.title;
     $('#pDay').textContent = dayLabel(ep);
@@ -521,11 +544,12 @@ function play(ep) {
   S.current = ep;
   S.playError = null;
   S.loading = true;
-  S.env = null;
-  S.wave = waveform(ep.id, 64);
+  S.env = decodeEnv(ep);
+  S.envRate = ep.envelopeRate || 20;
+  S.wave = S.env ? waveFromEnv(S.env, 64) : waveform(ep.id, 64);
   const saved = progress.pos(ep.id);
   pendingSeek = saved < ep.duration - 5 ? saved : 0;
-  audio.src = ep.audioURL;
+  audio.src = S.offline.has(ep.audioURL) ? ep.audioURL + '?offline' : ep.audioURL;
   audio.preload = 'auto';
   audio.playbackRate = S.rate;
   audio.play().catch(onPlayError);
@@ -618,9 +642,10 @@ if ('mediaSession' in navigator) {
 // standaard audiospeler loopt en dus ook met vergrendeld scherm doorspeelt.
 async function loadEnvelope(ep) {
   const key = 'env1.' + ep.id;
+  if (S.env) { try { localStorage.removeItem(key); } catch {} return; } // al meegeleverd in episodes.json
   const hit = store.get(key);
   if (hit) {
-    try { S.env = Uint8Array.from(atob(hit), (c) => c.charCodeAt(0)); return; } catch {}
+    try { S.env = Uint8Array.from(atob(hit), (c) => c.charCodeAt(0)); S.envRate = 20; return; } catch {}
   }
   try {
     const buf = await (await fetch(ep.audioURL)).arrayBuffer();
@@ -646,13 +671,13 @@ async function loadEnvelope(ep) {
     let bin = '';
     for (let i = 0; i < out.length; i++) bin += String.fromCharCode(out[i]);
     store.set(key, btoa(bin));
-    if (S.current?.id === ep.id) S.env = out;
+    if (S.current?.id === ep.id) { S.env = out; S.envRate = 20; }
   } catch { /* dan blijft het gesimuleerde niveau actief */ }
 }
 
 function levelAt(t, now) {
   if (S.env && S.env.length) {
-    const x = t * 20, i = Math.floor(x), f = x - i;
+    const x = t * S.envRate, i = Math.floor(x), f = x - i;
     const a = S.env[clamp(i, 0, S.env.length - 1)], b = S.env[clamp(i + 1, 0, S.env.length - 1)];
     return (a + (b - a) * f) / 255;
   }
@@ -875,8 +900,8 @@ function pausedNow(st = S.status) {
 }
 // Eerstvolgende maandag 08:00 (vanaf `from`), de tijd waarop de taak draait.
 function nextMonday(from = new Date()) {
-  const d = new Date(from); d.setHours(8, 15, 0, 0);
-  while (d.getDay() !== 1 || d < from) { d.setDate(d.getDate() + 1); d.setHours(8, 15, 0, 0); }
+  const d = new Date(from); d.setHours(8, 0, 0, 0);
+  while (d.getDay() !== 1 || d < from) { d.setDate(d.getDate() + 1); d.setHours(8, 0, 0, 0); }
   return d;
 }
 function nextEpisodeDate() {
@@ -1024,6 +1049,63 @@ function openSettings() {
   loadStatus().then(renderSettings);
 }
 
+// ---------- Offline downloaden ----------
+// De mp3 gaat in een eigen cache; sw.js speelt hem daaruit af (met range-requests).
+const AUDIO_CACHE = 'ainieuws-audio';
+const hasCaches = 'caches' in window;
+async function loadOffline() {
+  if (!hasCaches) return;
+  try {
+    const keys = await (await caches.open(AUDIO_CACHE)).keys();
+    S.offline = new Set(keys.map((r) => r.url));
+    render();
+  } catch {}
+}
+function renderDl() {
+  const b = $('#dlBtn'), ep = S.current;
+  if (!b) return;
+  b.style.visibility = hasCaches && ep ? '' : 'hidden';
+  if (!ep) return;
+  const p = S.dl[ep.audioURL];
+  const on = S.offline.has(ep.audioURL);
+  b.classList.toggle('on', on);
+  b.innerHTML = p != null ? `${Math.round(p * 100)}%` : on ? ICON.check : ICON.dl;
+  b.setAttribute('aria-label', p != null ? 'Bezig met downloaden' : on ? 'Offline beschikbaar, tik om te verwijderen' : 'Download voor offline');
+}
+async function toggleDownload() {
+  const ep = S.current;
+  if (!ep || !hasCaches || S.dl[ep.audioURL] != null) return;
+  const url = ep.audioURL, cache = await caches.open(AUDIO_CACHE);
+  if (S.offline.has(url)) {
+    if (!confirm('Download van deze aflevering verwijderen?')) return;
+    await cache.delete(url);
+    S.offline.delete(url);
+    return render();
+  }
+  S.dl[url] = 0; renderDl();
+  try {
+    if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok || !res.body) throw new Error(res.status);
+    const total = Number(res.headers.get('content-length')) || Number(ep.sizeBytes) || 0;
+    const reader = res.body.getReader(), parts = [];
+    let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value); got += value.length;
+      if (total) { S.dl[url] = Math.min(0.99, got / total); renderDl(); }
+    }
+    const blob = new Blob(parts, { type: 'audio/mpeg' });
+    await cache.put(url, new Response(blob, { headers: { 'Content-Type': 'audio/mpeg', 'Content-Length': String(blob.size) } }));
+    S.offline.add(url);
+  } catch {
+    S.playError = 'Downloaden mislukt. Probeer het opnieuw met verbinding.';
+  }
+  delete S.dl[url];
+  render();
+}
+
 // ---------- Klikken ----------
 function start(id) {
   const ep = S.episodes.find((e) => e.id === id);
@@ -1039,7 +1121,7 @@ document.addEventListener('click', (e) => {
     ({ toggle, back: () => skip(-15), fwd: () => skip(15), rate: cycleRate, close: closePlayer,
        transcript: openSheet, sheetclose: closeSheet, dismiss: dismissInstall,
        settings: openSettings, resume: () => setPause(null), pause: () => setPause(Number(act.dataset.days)),
-       savetoken: saveToken, cleartoken: clearToken }[act.dataset.act] || (() => {}))();
+       savetoken: saveToken, cleartoken: clearToken, download: toggleDownload }[act.dataset.act] || (() => {}))();
     return;
   }
   const p = e.target.closest('[data-play]');
@@ -1074,6 +1156,7 @@ refresh();
 loadStatus();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); loadStatus(); } });
 requestAnimationFrame(frame);
+loadOffline();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
 </script>
