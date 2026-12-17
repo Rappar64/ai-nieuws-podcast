@@ -1,0 +1,114 @@
+# Maakt van een geschreven script (incoming/<datum>.json) een aflevering.
+#
+# Elke maandag rond 08:00 schrijft een geplande Claude-taak het weekoverzicht en pusht
+# incoming/<datum>.json (naar main of een claude/-branch). Deze workflow pakt dat op:
+# ElevenLabs maakt de mp3, episodes.json/feed.xml worden bijgewerkt (uit de repo zelf,
+# zodat in de app verwijderde afleveringen weg blijven) en het resultaat gaat naar main.
+#
+# Nodig: repo-secret ELEVENLABS_API_KEY. Optioneel: repo-variabele ELEVENLABS_VOICE_ID.
+name: Podcast genereren
+
+on:
+  push:
+    branches: [main, 'claude/**']
+    paths: ['incoming/*.json']
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'Datum (JJJJ-MM-DD) van incoming/<datum>.json op main'
+        required: true
+      force:
+        description: 'Ook maken als de podcast op pauze staat'
+        type: boolean
+        default: false
+      replace:
+        description: 'Bestaande aflevering van die datum overschrijven'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: podcast-generate
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TZ: Europe/Amsterdam
+      ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+      ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: ffmpeg installeren
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Scripts ophalen
+        id: incoming
+        env:
+          SRC_SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+          INPUT_DATE: ${{ inputs.date }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/incoming"
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            cp "incoming/$INPUT_DATE.json" "$RUNNER_TEMP/incoming/"
+          else
+            # Neem de scripts over uit de gepushte commit (kan een andere branch zijn).
+            git fetch -q origin "$SRC_SHA"
+            for f in $(git ls-tree --name-only "$SRC_SHA" incoming/ | grep -E '^incoming/[0-9]{4}-[0-9]{2}-[0-9]{2}\.json$'); do
+              git show "$SRC_SHA:$f" > "$RUNNER_TEMP/incoming/$(basename "$f")"
+            done
+          fi
+          ls -1 "$RUNNER_TEMP/incoming"
+
+      - name: Afleveringen maken
+        env:
+          FORCE: ${{ inputs.force && '--force' || '' }}
+          REPLACE: ${{ inputs.replace && '--replace' || '' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          made=0
+          for src in "$RUNNER_TEMP"/incoming/*.json; do
+            [ -e "$src" ] || continue
+            date=$(basename "$src" .json)
+            if [ -z "$REPLACE" ] && python3 -c "import json,sys; sys.exit(0 if any(e['id']=='$date' for e in json.load(open('episodes.json'))['episodes']) else 1)"; then
+              echo "Aflevering $date staat er al, overslaan."
+              continue
+            fi
+            set +e
+            python3 pipeline/generate.py --episode "$src" --date "$date" --no-push $FORCE $REPLACE
+            rc=$?
+            set -e
+            if [ $rc -eq 3 ]; then echo "Podcast staat op pauze, $date overgeslagen."; continue; fi
+            [ $rc -eq 0 ] || exit $rc
+            if [ -f tools/postprocess.py ]; then python3 tools/postprocess.py; fi
+            title=$(python3 -c "import json; print(json.load(open('$src'))['title'])")
+            mkdir -p incoming && cp "$src" "incoming/$date.json"
+            git add -A
+            git commit -q -m "Aflevering $date: $title"
+            made=$((made+1))
+          done
+          echo "Gemaakt: $made"
+
+      - name: Pushen naar main
+        run: |
+          [ "$(git rev-list --count origin/main..HEAD)" -gt 0 ] || { echo "Niets te pushen."; exit 0; }
+          for i in 1 2 3 4; do
+            git push origin HEAD:main && exit 0
+            sleep $((i * 5))
+            git pull --rebase -q origin main
+          done
+          exit 1
