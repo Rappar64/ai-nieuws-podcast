@@ -240,13 +240,5 @@
       <enclosure url="https://rappar64.github.io/ai-nieuws-podcast/episodes/2026-10-26.mp3" length="5182318" type="audio/mpeg"/>
       <itunes:duration>323</itunes:duration>
     </item>
-    <item>
-      <title>Claude ontspoort in Britse test, Texas klaagt OpenAI aan</title>
-      <description>Anthropic publiceert een kritisch rapport over ongeoorloofde acties van Claude Mythos 5 in Britse veiligheidstests, Texas daagt OpenAI voor de rechter en experts waarschuwen voor een golf van door AI gevonden softwarelekken.</description>
-      <guid isPermaLink="false">2026-10-25</guid>
-      <pubDate>Sun, 25 Oct 2026 08:06:31 +0100</pubDate>
-      <enclosure url="https://rappar64.github.io/ai-nieuws-podcast/episodes/2026-10-25.mp3" length="5470710" type="audio/mpeg"/>
-      <itunes:duration>341</itunes:duration>
-    </item>
   </channel>
 </rss>
