@@ -2,7 +2,7 @@
 // - App-schil (HTML, iconen) wordt bewaard, zodat de app ook zonder netwerk opent.
 // - index.html, episodes.json en status.json: eerst netwerk (altijd vers), anders de bewaarde versie.
 // - mp3's laten we met rust: die streamt de browser zelf (met range-requests).
-const VERSION = 'ainieuws-v2';
+const VERSION = 'ainieuws-v3';
 const SHELL = [
   './',
   'index.html',
