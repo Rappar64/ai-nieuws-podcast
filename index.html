@@ -104,6 +104,17 @@ header p { margin: 0; font-size: 15px; color: rgba(255,255,255,.65); line-height
 .token-row button { flex: none; padding: 0 16px; border-radius: 14px; background: var(--warm); color: var(--ink); font-weight: 650; }
 .linked { font-size: 13px; color: rgba(255,255,255,.55); }
 .linked button { color: var(--amber); text-decoration: underline; font-size: 13px; }
+.manage { margin: 12px 0 12px; border-radius: 16px; background: rgba(255,255,255,.05); overflow: hidden; }
+.manage label { display: flex; align-items: center; gap: 12px; padding: 11px 14px; font-size: 14px; line-height: 1.3; cursor: pointer; }
+.manage label + label { border-top: 1px solid rgba(255,255,255,.07); }
+.manage input { flex: none; width: 20px; height: 20px; accent-color: var(--amber); margin: 0; }
+.manage .mt { flex: 1; min-width: 0; }
+.manage .mt strong { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.manage .mt small { color: rgba(255,255,255,.55); font-size: 12px; }
+.manage-tools { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.manage-tools button { padding: 8px 12px; border-radius: 99px; background: rgba(255,255,255,.08); font-size: 13px; font-weight: 600; }
+.btn-danger { background: #c2412f; }
+.btn-danger.confirm { background: #e0402a; box-shadow: 0 0 0 2px #ffb4a6 inset; }
 
 .hero { padding: 22px; display: flex; flex-direction: column; gap: 18px; animation: rise .7s cubic-bezier(.2,.9,.25,1) both; }
 @keyframes rise { from { opacity: 0; transform: translateY(24px); } }
@@ -977,6 +988,134 @@ function renderStatus() {
     : '';
 }
 
+// ---------- Afleveringen verwijderen ----------
+// Haalt de mp3 uit de repo en de aflevering uit episodes.json en feed.xml, in één commit op main.
+const GH_API = 'https://api.github.com/repos/Rappar64/ai-nieuws-podcast';
+const mb = (b) => `${((b || 0) / 1048576).toFixed(1).replace('.', ',')} MB`;
+const D = { sel: new Set(), confirm: false, busy: false };
+
+function manageHTML(linked) {
+  const eps = S.episodes;
+  if (!eps.length) return '';
+  const total = eps.reduce((n, e) => n + (e.sizeBytes || 0), 0);
+  const selSize = eps.filter((e) => D.sel.has(e.id)).reduce((n, e) => n + (e.sizeBytes || 0), 0);
+  const fmtShort = new Intl.DateTimeFormat('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' });
+  const dis = D.busy || !linked ? ' disabled' : '';
+  const rows = eps.map((e) => `<label><input type="checkbox" data-del="${esc(e.id)}"${D.sel.has(e.id) ? ' checked' : ''}${dis}>
+      <span class="mt"><strong>${esc(e.title)}</strong><small>${esc(fmtShort.format(new Date(e.publishedAt)))} · ${mb(e.sizeBytes)}${progress.done(e.id) ? ' · beluisterd' : ''}</small></span></label>`).join('');
+  const n = D.sel.size;
+  const btnText = D.busy ? 'Verwijderen…' : D.confirm ? `Zeker weten? Tik nog eens om ${n} te verwijderen` : `Verwijder ${n} aflevering${n === 1 ? '' : 'en'} (${mb(selSize)})`;
+  return `<div class="eyebrow">Opslag · ${eps.length} afleveringen · ${mb(total)}</div>
+    <div class="manage-tools"><button class="press" data-act="delpick" data-pick="listened"${dis}>Kies beluisterde</button>
+      <button class="press" data-act="delpick" data-pick="old"${dis}>Kies ouder dan 30 dagen</button>
+      <button class="press" data-act="delpick" data-pick="none"${dis}>Niets</button></div>
+    <div class="manage">${rows}</div>
+    ${n ? `<button class="btn-wide btn-danger press${D.confirm ? ' confirm' : ''}" data-act="delgo"${dis}>${btnText}</button>` : ''}
+    <p class="note">${linked ? 'Verwijderen haalt de mp3 uit de repo en de aflevering uit de app en de podcastfeed. Dit is niet terug te draaien vanuit de app.' : 'Koppel eerst GitHub (hieronder) om afleveringen te kunnen verwijderen.'}</p>
+    <p class="set-msg${D.ok ? ' ok' : ''}">${esc(D.msg || '')}</p>`;
+}
+function toggleDelSel(id) {
+  if (D.busy) return;
+  if (D.sel.has(id)) D.sel.delete(id); else D.sel.add(id);
+  D.confirm = false; D.msg = '';
+  renderSettings();
+}
+function pickDel(kind) {
+  if (D.busy) return;
+  const cutoff = Date.now() - 30 * 864e5;
+  D.sel = new Set(kind === 'none' ? [] : S.episodes.filter((e) => kind === 'listened' ? progress.done(e.id) : Date.parse(e.publishedAt) < cutoff).map((e) => e.id));
+  D.confirm = false;
+  D.msg = kind !== 'none' && !D.sel.size ? 'Geen afleveringen gevonden die daaraan voldoen.' : ''; D.ok = false;
+  renderSettings();
+}
+
+// Haalt één item (<item>…</item>) met deze guid uit de RSS-feed.
+function dropFromFeed(xml, ids) {
+  return xml.replace(/[ \t]*<item>[\s\S]*?<\/item>[ \t]*\r?\n?/g, (item) => {
+    const m = item.match(/<guid[^>]*>([^<]*)<\/guid>/);
+    return m && ids.has(m[1].trim()) ? '' : item;
+  });
+}
+
+async function ghDeleteEpisodes(ids) {
+  const token = store.get('ghToken');
+  if (!token) throw new Error('Koppel eerst GitHub (hieronder).');
+  const headers = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
+  const why = (r) => r.status === 401 ? 'Het GitHub-token is ongeldig of verlopen. Maak een nieuw token aan.'
+    : (r.status === 403 || r.status === 404) ? 'Het token mag niet schrijven in ai-nieuws-podcast. Geef het "Contents: Read and write" op die repo.'
+    : `GitHub gaf foutcode ${r.status}. Probeer het later opnieuw.`;
+  const gh = async (path, opts = {}) => {
+    const r = await fetch(GH_API + path, { cache: 'no-store', ...opts, headers: { ...headers, ...(opts.headers || {}) } });
+    if (!r.ok) { const e = new Error(why(r)); e.status = r.status; throw e; }
+    return r;
+  };
+  const raw = async (file, ref) => (await gh(`/contents/${file}?ref=${ref}`, { headers: { Accept: 'application/vnd.github.raw+json' } })).text();
+
+  // Twee pogingen: als de Mac-taak net tegelijk iets pusht, beginnen we gewoon opnieuw.
+  for (let attempt = 0; ; attempt++) {
+    const head = (await (await gh(`/git/ref/heads/main?t=${Date.now()}`)).json()).object.sha;
+    const baseTree = (await (await gh(`/git/commits/${head}`)).json()).tree.sha;
+    const feed = JSON.parse(await raw('episodes.json', head));
+    const files = new Map((feed.episodes || []).map((e) => [e.id, e]));
+    const gone = [...ids].filter((id) => files.has(id));
+    feed.episodes = (feed.episodes || []).filter((e) => !ids.has(e.id));
+    const rss = dropFromFeed(await raw('feed.xml', head), ids);
+    // Alleen mp3's verwijderen die echt in episodes/ in de repo staan.
+    const tree = [
+      { path: 'episodes.json', mode: '100644', type: 'blob', content: JSON.stringify(feed, null, 2) },
+      { path: 'feed.xml', mode: '100644', type: 'blob', content: rss },
+    ];
+    let listing = [];
+    try { listing = await (await gh(`/contents/episodes?ref=${head}`)).json(); } catch (err) { if (err.status !== 404) throw err; }
+    const present = new Set((Array.isArray(listing) ? listing : []).map((f) => f.path));
+    for (const id of ids) {
+      const ep = files.get(id);
+      const m = ep?.audioURL?.match(/\/(episodes\/[^/?#]+\.mp3)(?:[?#]|$)/);
+      const path = m ? decodeURIComponent(m[1]) : `episodes/${id}.mp3`;
+      if (present.has(path)) tree.push({ path, mode: '100644', type: 'blob', sha: null });
+    }
+    const newTree = (await (await gh('/git/trees', { method: 'POST', body: JSON.stringify({ base_tree: baseTree, tree }) })).json()).sha;
+    const list = gone.join(', ');
+    const message = gone.length === 1 ? `Aflevering ${list} verwijderd` : `${gone.length} afleveringen verwijderd: ${list}`;
+    const commit = (await (await gh('/git/commits', { method: 'POST', body: JSON.stringify({ message, tree: newTree, parents: [head] }) })).json()).sha;
+    try {
+      await gh('/git/refs/heads/main', { method: 'PATCH', body: JSON.stringify({ sha: commit, force: false }) });
+      return feed;
+    } catch (err) {
+      if (err.status === 422 && attempt < 1) continue;
+      throw err;
+    }
+  }
+}
+
+async function deleteSelected() {
+  if (D.busy || !D.sel.size) return;
+  if (!D.confirm) { D.confirm = true; D.msg = ''; return renderSettings(); }
+  const ids = new Set(D.sel);
+  D.busy = true; D.confirm = false; D.msg = 'Bezig met verwijderen…'; D.ok = false; renderSettings();
+  try {
+    const feed = await ghDeleteEpisodes(ids);
+    if (S.current && ids.has(S.current.id)) {
+      audio.pause(); audio.removeAttribute('src'); audio.load();
+      S.current = null; S.playing = false; S.loading = false;
+      S.playerOpen = false;
+      document.body.classList.remove('player-open');
+      $('#player').setAttribute('aria-hidden', 'true');
+    }
+    for (const id of ids) ['pos.', 'done.', 'env1.'].forEach((k) => { try { localStorage.removeItem(k + id); } catch {} });
+    setFeed(feed);
+    store.set('feed', JSON.stringify(feed));
+    D.sel.clear();
+    D.msg = `${ids.size === 1 ? 'Aflevering' : ids.size + ' afleveringen'} verwijderd. GitHub Pages heeft een minuutje nodig om bij te werken.`;
+    D.ok = true;
+    navigator.vibrate?.(12);
+  } catch (err) {
+    D.msg = err.message || 'Verwijderen mislukt.';
+  }
+  D.busy = false;
+  render(); renderSettings();
+}
+
 function settingsHTML() {
   const off = pausedNow();
   const line = statusLine();
@@ -993,6 +1132,8 @@ function settingsHTML() {
          <div class="opts">${opt(14, '2 weken', until(13))}${opt(30, '1 maand', until(29))}${opt(91, '3 maanden', until(90))}${opt(0, 'Tot ik hem aanzet', 'geen einddatum')}</div>`}
     <p class="note">Uitgezet worden er geen nieuwe afleveringen gemaakt en kost het geen ElevenLabs-tegoed. Bestaande afleveringen blijven gewoon te beluisteren.</p>
     <p class="set-msg${S.setOk ? ' ok' : ''}" id="setMsg">${esc(S.setMsg)}</p>
+    <hr>
+    ${manageHTML(!!token)}
     <hr>
     <div class="eyebrow">Koppeling met GitHub</div>
     ${token
@@ -1014,9 +1155,10 @@ function renderSettings() {
 }
 function openSettings() {
   S.setMsg = ''; S.setOk = false;
+  D.sel.clear(); D.confirm = false; D.msg = ''; D.ok = false;
   const sh = $('#sheet');
   sh.dataset.mode = 'settings';
-  sh.setAttribute('aria-label', 'Afleveringen aan of uit');
+  sh.setAttribute('aria-label', 'Afleveringen beheren');
   sh.innerHTML = settingsHTML();
   sh.scrollTop = 0;
   sh.classList.add('show');
@@ -1039,12 +1181,16 @@ document.addEventListener('click', (e) => {
     ({ toggle, back: () => skip(-15), fwd: () => skip(15), rate: cycleRate, close: closePlayer,
        transcript: openSheet, sheetclose: closeSheet, dismiss: dismissInstall,
        settings: openSettings, resume: () => setPause(null), pause: () => setPause(Number(act.dataset.days)),
-       savetoken: saveToken, cleartoken: clearToken }[act.dataset.act] || (() => {}))();
+       savetoken: saveToken, cleartoken: clearToken,
+       delsel: () => toggleDelSel(act.dataset.id), delpick: () => pickDel(act.dataset.pick), delgo: deleteSelected }[act.dataset.act] || (() => {}))();
     return;
   }
   const p = e.target.closest('[data-play]');
   if (p) { start(p.dataset.play); return; }
   if (e.target.closest('#mini')) openPlayer();
+});
+document.addEventListener('change', (e) => {
+  if (e.target.matches('input[data-del]')) toggleDelSel(e.target.dataset.del);
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { if ($('#sheet').classList.contains('show')) closeSheet(); else if (S.playerOpen) closePlayer(); }
