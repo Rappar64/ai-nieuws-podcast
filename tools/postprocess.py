@@ -115,6 +115,12 @@ def main():
                 with open(txt, 'w', encoding='utf-8') as f:
                     f.write(body)
 
+    # Transcripts van verwijderde afleveringen opruimen.
+    ids = {ep['id'] for ep in feed['episodes']}
+    for name in os.listdir('episodes'):
+        if name.endswith('.txt') and name[:-4] not in ids:
+            os.remove(os.path.join('episodes', name))
+
     with open('episodes.json', 'w', encoding='utf-8') as f:
         json.dump(feed, f, indent=2, ensure_ascii=False)
     with open('feed.xml', 'w', encoding='utf-8') as f:

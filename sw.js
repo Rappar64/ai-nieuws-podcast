@@ -3,7 +3,7 @@
 // - index.html, episodes.json en status.json: eerst netwerk (altijd vers), anders de bewaarde versie.
 // - mp3's: gedownloade afleveringen (cache 'ainieuws-audio', gevuld door index.html) spelen we
 //   uit de cache af, inclusief range-requests. De rest streamt de browser gewoon zelf.
-const VERSION = 'ainieuws-v3';
+const VERSION = 'ainieuws-v4';
 const AUDIO_CACHE = 'ainieuws-audio';
 const SHELL = [
   './',
